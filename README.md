@@ -4,7 +4,7 @@
 
 ## 다운로드·설치
 
-[PC 설치 ZIP — 확장 0.1.9](https://github.com/longtail7989/tamacolle-kor/releases/download/resource-v1.1.11/tamacolle-kor-0.1.9-extension.zip)
+[PC 설치 ZIP — 확장 0.1.10](https://github.com/longtail7989/tamacolle-kor/releases/download/resource-v1.1.14/tamacolle-kor-0.1.10-extension.zip)
 
 **PC에서는 위 ZIP 파일만 받으면 됩니다.** 한글 데이터가 포함돼 있어 JSON 등 다른 파일을 따로 받을 필요가 없습니다.
 
@@ -18,9 +18,11 @@
 
 설치 폴더는 이후에도 삭제하거나 이동하지 마세요.
 
+**0.1.9 이하 사용자는 이미지 누락 수정에 확장 교체가 필요합니다.** 위 ZIP으로 기존 설치 폴더의 파일을 교체하고 확장 관리 화면과 게임을 새로고침하세요. 리소스 업데이트만으로는 이 수정이 적용되지 않습니다.
+
 ## Android Edge Canary — 시험 지원
 
-[Android 설치 CRX — 확장 0.1.9](https://github.com/longtail7989/tamacolle-kor/releases/download/resource-v1.1.11/tamacolle-kor-0.1.9-extension.crx)을 사용합니다. 기기·브라우저 버전에 따라 동작이 달라질 수 있는 **시험 지원**입니다. 일반 Edge 안정판과 iOS는 이 설치 안내의 지원 대상이 아닙니다.
+[Android 설치 CRX — 확장 0.1.10](https://github.com/longtail7989/tamacolle-kor/releases/download/resource-v1.1.14/tamacolle-kor-0.1.10-extension.crx)을 사용합니다. 기기·브라우저 버전에 따라 동작이 달라질 수 있는 **시험 지원**입니다. 일반 Edge 안정판과 iOS는 이 설치 안내의 지원 대상이 아닙니다.
 
 1. Android에 **Microsoft Edge Canary**를 설치합니다.
 2. `설정 → Edge 정보`에서 버전 번호를 반복해서 눌러 개발자 메뉴를 활성화합니다.

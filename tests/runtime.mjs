@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {webcrypto} from 'node:crypto';
+import {createHash,webcrypto} from 'node:crypto';
 import {test} from 'node:test';
 import vm from 'node:vm';
 import battleFixture from './battle-fixture.js';
@@ -85,6 +85,110 @@ test('image catalog replacement discovers new source paths and cancels old async
  f.images.at(-1).onload();assert.notEqual(b.spriteFrame,second);assert.equal(a.spriteFrame,first);
  f.config('1.1.0',3,false);assert.equal(b.spriteFrame,second);
  f.app.dispose();
+});
+
+function verifiedImageFixture({digest}={}){
+ const f=engineFixture(),pixels=new Uint8ClampedArray(20*10*4).fill(127),pending=[],answered=new Set();
+ const pixelHash=createHash('sha256').update(pixels).digest('hex');
+ f.context.document.createElement=()=>({getContext:()=>({drawImage(){},getImageData:()=>({data:pixels})})});
+ f.context.crypto={subtle:{digest(...args){const job=digest?digest(...args):webcrypto.subtle.digest(...args);pending.push(job);return job;}}};
+ const entry=(key,path,sourceOrigin='https://tukitama.com')=>({key,sourceOrigin,sourcePath:path,rect:[0,0,20,10],width:20,height:10,sourcePixelHash:pixelHash});
+ const sprite=url=>{const native=new f.cc.SpriteFrame({_image:{src:url}},{x:0,y:0,width:20,height:10});return {native,sprite:new f.cc.Sprite(f.node('image',f.canvas),native)};};
+ const settle=async()=>{await Promise.all(pending.splice(0));await turn();};
+ const patch=(version,generation,dataUrl='data:image/png;base64,AAAA')=>{
+  const requests=f.messages.filter(message=>message.type==='IMAGE_PATCH_REQUEST'&&message.version===version&&message.generation===generation&&!answered.has(message.requestId));
+  assert.ok(requests.length,'verified visible images must request their Korean PNG');
+  const before=f.images.length;
+  for(const request of requests){answered.add(request.requestId);f.bridge('IMAGE_PATCH_RESULT',{version,generation,requestId:request.requestId,images:request.keys.map(key=>({key,dataUrl}))});}
+  for(const image of f.images.slice(before))image.onload();
+  return {keys:requests.flatMap(request=>Array.from(request.keys))};
+ };
+ return {...f,pixelHash,entry,sprite,settle,patch};
+}
+
+for(const catalogOrigin of ['https://tukitama.com','https://assets.nijitama.dev']){
+ for(const nativeOrigin of ['https://tukitama.com','https://assets.nijitama.dev']){
+  test(`sortie and formation images translate with catalog ${catalogOrigin} and native ${nativeOrigin}`,async()=>{
+   const f=verifiedImageFixture(),paths=['/tamacolle/resources/ui_chapter_title.png','/tamacolle/resources/ui_team_title.png'];
+   try{
+    const frames=paths.map(path=>f.sprite(nativeOrigin+path+'?revision=current'));
+    f.activate('1.1.13',1,paths.map((path,i)=>f.entry('menu'+i,path,catalogOrigin)));
+    assert.equal(f.messages.some(message=>message.type==='IMAGE_PATCH_REQUEST'),false,'cross-origin PNGs must wait for pixel verification');
+    await f.settle();f.patch('1.1.13',1);
+    for(const frame of frames){assert.notEqual(frame.sprite.spriteFrame,frame.native);assert.equal(frame.sprite.spriteFrame.getTexture().image.src,'data:image/png;base64,AAAA');}
+   }finally{f.app.dispose();}
+  });
+ }
+}
+
+test('CDN images repaint after resource replacement and Off/On without accepting an old decode',async()=>{
+ const f=verifiedImageFixture(),path='/tamacolle/resources/ui_team_title.png',frame=f.sprite('https://assets.nijitama.dev'+path),catalog=[f.entry('formation',path)];
+ try{
+  f.activate('1.1.13',1,catalog);await f.settle();f.patch('1.1.13',1);
+  const previous=frame.sprite.spriteFrame;assert.notEqual(previous,frame.native);
+  f.activate('1.1.14',2,catalog);assert.equal(frame.sprite.spriteFrame,frame.native);await f.settle();
+  const request=f.messages.findLast(message=>message.type==='IMAGE_PATCH_REQUEST');
+  f.bridge('IMAGE_PATCH_RESULT',{version:'1.1.14',generation:2,requestId:request.requestId,images:[{key:'formation',dataUrl:'data:image/png;base64,BBBB'}]});
+  const staleLoad=f.images.at(-1).onload;
+  f.config('1.1.14',3,false);staleLoad();assert.equal(frame.sprite.spriteFrame,frame.native);
+  f.config('1.1.14',4,true);await f.settle();f.patch('1.1.14',4,'data:image/png;base64,CCCC');
+  assert.notEqual(frame.sprite.spriteFrame,previous);assert.equal(frame.sprite.spriteFrame.getTexture().image.src,'data:image/png;base64,CCCC');
+  f.config('1.1.14',5,false);assert.equal(frame.sprite.spriteFrame,frame.native);
+ }finally{f.app.dispose();}
+});
+
+test('a prior resource pixel proof cannot authorize a new catalog generation',async()=>{
+ const oldProof=deferred(),newProof=deferred(),proofs=[oldProof,newProof],f=verifiedImageFixture({digest:()=>proofs.shift().promise});
+ const path='/tamacolle/resources/ui_chapter_title.png',frame=f.sprite('https://assets.nijitama.dev'+path),catalog=[f.entry('sortie',path)];
+ try{
+  f.activate('1.1.13',1,catalog);f.activate('1.1.14',2,catalog);
+  const validDigest=Uint8Array.from(Buffer.from(f.pixelHash,'hex')).buffer;oldProof.resolve(validDigest);await turn();
+  assert.equal(frame.sprite.spriteFrame,frame.native);assert.equal(f.messages.some(message=>message.type==='IMAGE_PATCH_REQUEST'),false);
+  newProof.resolve(validDigest);await f.settle();f.patch('1.1.14',2);assert.notEqual(frame.sprite.spriteFrame,frame.native);
+ }finally{f.app.dispose();}
+});
+
+test('resource mirror matching does not admit other hosts, protocols, ports, paths or crops',async()=>{
+ const f=verifiedImageFixture(),path='/tamacolle/resources/ui_team_title.png';
+ const frames=[
+  f.sprite('https://untrusted.example'+path),f.sprite('http://assets.nijitama.dev'+path),
+  f.sprite('https://assets.nijitama.dev:444'+path),f.sprite('https://assets.nijitama.dev/other/ui_team_title.png'),
+  f.sprite('https://assets.nijitama.dev/games/tamacolle/res/raw-assets/menu.png'),f.sprite('https://assets.nijitama.dev'+path)
+ ];
+ frames.at(-1).native.rect.x=1;
+ try{
+  f.activate('1.1.13',1,[f.entry('formation',path),f.entry('raw','/games/tamacolle/res/raw-assets/menu.png')]);await f.settle();
+  for(const frame of frames)assert.equal(frame.sprite.spriteFrame,frame.native);
+  assert.equal(f.messages.some(message=>message.type==='IMAGE_PATCH_REQUEST'),false);
+ }finally{f.app.dispose();}
+});
+
+test('an image mirror without a pixel fingerprint stays native while an existing same-origin raw image still translates',async()=>{
+ const f=verifiedImageFixture(),path='/tamacolle/resources/ui_team_title.png',rawPath='/games/tamacolle/res/raw-assets/menu.png';
+ const mirror=f.sprite('https://assets.nijitama.dev'+path),raw=f.sprite(origin+rawPath),catalog=[f.entry('mirror',path),f.entry('raw',rawPath,origin)];
+ for(const entry of catalog)delete entry.sourcePixelHash;
+ try{
+  f.activate('1.1.13',1,catalog);await f.settle();const request=f.patch('1.1.13',1);
+  assert.deepEqual(Array.from(request.keys),['raw']);assert.equal(mirror.sprite.spriteFrame,mirror.native);assert.notEqual(raw.sprite.spriteFrame,raw.native);
+ }finally{f.app.dispose();}
+});
+
+test('matching a known CDN path never bypasses a changed source pixel fingerprint',async()=>{
+ const f=verifiedImageFixture(),path='/tamacolle/resources/ui_team_title.png',frame=f.sprite('https://assets.nijitama.dev'+path),entry=f.entry('formation',path);
+ entry.sourcePixelHash='0'.repeat(64);
+ try{
+  f.activate('1.1.13',1,[entry]);await f.settle();assert.equal(frame.sprite.spriteFrame,frame.native);
+  assert.equal(f.messages.some(message=>message.type==='IMAGE_PATCH_REQUEST'),false);
+ }finally{f.app.dispose();}
+});
+
+test('an exact CDN catalog entry takes precedence over a mirror entry with the same path',async()=>{
+ const f=verifiedImageFixture(),path='/tamacolle/resources/ui_team_title.png',frame=f.sprite('https://assets.nijitama.dev'+path);
+ const old=f.entry('old',path),current=f.entry('current',path,'https://assets.nijitama.dev');old.sourcePixelHash='0'.repeat(64);
+ try{
+  f.activate('1.1.13',1,[old,current]);await f.settle();const request=f.patch('1.1.13',1);
+  assert.deepEqual(Array.from(request.keys),['current']);assert.notEqual(frame.sprite.spriteFrame,frame.native);
+ }finally{f.app.dispose();}
 });
 
 test('typewriter retains complete graphemes and balanced rich text, names are profile-bound',()=>{

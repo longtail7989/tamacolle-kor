@@ -15,10 +15,16 @@ function create({getEngine,getConfig,emit}){
   const original=frame._original,texture=original?._texture||frame.getTexture?.(),src=texture?._image?.src||texture?.url;
   if(typeof src!=='string'||!src)return null;
   let url;try{url=new URL(src,location.href);}catch{return null;}
-  const entries=bySource.get(url.origin+url.pathname);if(!entries)return null;
+  let entries=bySource.get(url.origin+url.pathname);
+  // Only the game's resource mirrors may alias; exact catalog entries always win.
+  if(!entries&&url.pathname.startsWith('/tamacolle/resources/')){
+   const alternate=url.origin==='https://assets.nijitama.dev'?'https://tukitama.com':url.origin==='https://tukitama.com'?'https://assets.nijitama.dev':'';
+   if(alternate)entries=bySource.get(alternate+url.pathname);
+  }
+  if(!entries)return null;
   const rect=frame.getRect(),x=original?original._x:rect.x,y=original?original._y:rect.y;
   const entry=entries.find(value=>value.rect[0]===x&&value.rect[1]===y&&value.width===rect.width&&value.height===rect.height);if(!entry)return null;
-  if(!entry.sourcePixelHash)return url.origin===location.origin?entry:null;
+  if(!entry.sourcePixelHash)return url.origin===location.origin&&url.origin===(entry.sourceOrigin||location.origin)?entry:null;
   if(!/^[a-f0-9]{64}$/.test(entry.sourcePixelHash))return null;
   const image=texture._image,previous=sourceChecks.get(frame);
   if(previous&&previous.image===image&&previous.source===url.href&&previous.x===x&&previous.y===y&&previous.entry===entry){if(sprite)previous.waiting?.add(sprite);return previous.verified?entry:null;}
